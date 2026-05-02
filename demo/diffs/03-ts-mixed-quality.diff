@@ -1,0 +1,64 @@
+diff --git a/src/services/NotificationService.ts b/src/services/NotificationService.ts
+index 2b3c4d5..8e9f0a1 100644
+--- a/src/services/NotificationService.ts
++++ b/src/services/NotificationService.ts
+@@ -1,18 +1,52 @@
+-import { sendEmail } from '../email/emailClient';
++import axios from 'axios';
++import { sendEmail } from '../email/emailClient';
++import { sendSms }   from '../sms/smsClient';
+ 
+ export class NotificationService {
+-  async notify(userId: string, message: string): Promise<void> {
+-    await sendEmail(userId, message);
++  // MAJOR: API key committed
++  private readonly SENDGRID_KEY = 'SG.realkey123.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
++
++  async notify(userId: string, message: string, channel: any): Promise<void> {
++    console.log('notifying user', userId);
++
++    if (channel === 'email') {
++      await sendEmail(userId, message);
++    } else if (channel === 'sms') {
++      await sendSms(userId, message);
++    } else if (channel === 'push') {
++      // TODO: implement push notifications
++    } else if (channel === 'webhook') {
++      // MAJOR: fire and forget, no error handling
++      axios.post(this.getUserWebhook(userId), { message });
++    }
++  }
++
++  // MINOR: private method with : any return type
++  private getUserWebhook(userId: string): any {
++    // MINOR: hardcoded localhost
++    return `http://localhost:3001/webhooks/${userId}`;
+   }
++
++  async bulkNotify(userIds: string[], message: string): Promise<void> {
++    // MAJOR: sequential — O(n) latency, should be Promise.all with concurrency limit
++    for (const id of userIds) {
++      await this.notify(id, message, 'email');
++    }
++  }
+ }
+diff --git a/src/services/NotificationService.test.ts b/src/services/NotificationService.test.ts
+index 0000000..c1d2e3f
+--- /dev/null
++++ b/src/services/NotificationService.test.ts
+@@ -0,0 +1,14 @@
++import { NotificationService } from './NotificationService';
++
++describe('NotificationService', () => {
++  it('sends email notification', async () => {
++    const svc = new NotificationService();
++    // MAJOR: test has no mock — calls real sendEmail
++    await expect(svc.notify('user-1', 'Hello', 'email')).resolves.not.toThrow();
++  });
++
++  it('sends sms notification', async () => {
++    const svc = new NotificationService();
++    // NIT: copy-paste test, no assertion on what was actually called
++    await expect(svc.notify('user-1', 'Hello', 'sms')).resolves.not.toThrow();
++  });
++});

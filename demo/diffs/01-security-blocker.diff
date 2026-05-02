@@ -1,0 +1,52 @@
+diff --git a/src/MSI.Core.Apis/Config/AppSettings.cs b/src/MSI.Core.Apis/Config/AppSettings.cs
+index a3f1b2c..9d4e7f1 100644
+--- a/src/MSI.Core.Apis/Config/AppSettings.cs
++++ b/src/MSI.Core.Apis/Config/AppSettings.cs
+@@ -1,12 +1,18 @@
+ namespace MSI.Core.Apis.Config;
+ 
+ public class AppSettings
+ {
+     public string Environment { get; set; } = string.Empty;
+     public DatabaseSettings Database { get; set; } = new();
+     public ExternalServices ExternalServices { get; set; } = new();
+ }
+ 
+ public class DatabaseSettings
+ {
+-    public string ConnectionString { get; set; } = string.Empty;
++    // TODO: move this to Azure App Config before releasing
++    public string ConnectionString { get; set; } =
++        "Server=tcp:msi-prod-sql.database.windows.net,1433;Initial Catalog=MSI_PROD;User ID=msi_api;Password=Msi@SuperSecret2024!;";
+ }
+ 
+ public class ExternalServices
+ {
+     public string LexisNexisApiKey { get; set; } = string.Empty;
++    public string LexisNexisSecret { get; set; } = "LN-sk-prod-xxxxxxxxxxxxxxxxxxx48chars";
+ }
+diff --git a/src/MSI.Core.Apis/Handlers/PolicyQueryHandler.cs b/src/MSI.Core.Apis/Handlers/PolicyQueryHandler.cs
+index b1c3d2e..4a8f9c0 100644
+--- a/src/MSI.Core.Apis/Handlers/PolicyQueryHandler.cs
++++ b/src/MSI.Core.Apis/Handlers/PolicyQueryHandler.cs
+@@ -14,6 +14,7 @@ public class PolicyQueryHandler : IRequestHandler<PolicyQuery, PolicyResult>
+     public async Task<PolicyResult> Handle(PolicyQuery request, CancellationToken ct)
+     {
+         _log.LogInformation("Querying policy {PolicyId}", request.PolicyId);
++        Console.WriteLine($"DEBUG: querying policy {request.PolicyId} at {DateTime.Now}");
+ 
+         var policy = await _repository.GetByIdAsync(request.PolicyId, ct);
+ 
+@@ -22,5 +23,10 @@ public class PolicyQueryHandler : IRequestHandler<PolicyQuery, PolicyResult>
+         return new PolicyResult(policy.Id, policy.Status, policy.Premium);
+     }
++
++    // HACK: bypass cache for now because it's returning stale data
++    private bool _bypassCache = true;
++
++    private async Task<Policy?> GetWithOptionalCache(int id, CancellationToken ct)
++    {
++        if (_bypassCache) return await _repository.GetByIdAsync(id, ct);
++        return await _cache.GetOrSetAsync(id, () => _repository.GetByIdAsync(id, ct), ct);
++    }
+ }

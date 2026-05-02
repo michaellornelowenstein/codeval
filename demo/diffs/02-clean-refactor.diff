@@ -1,0 +1,119 @@
+diff --git a/src/MSI.Core.Apis/Handlers/ClaimsHandler.cs b/src/MSI.Core.Apis/Handlers/ClaimsHandler.cs
+index c4a1b2c..f7e9d4a 100644
+--- a/src/MSI.Core.Apis/Handlers/ClaimsHandler.cs
++++ b/src/MSI.Core.Apis/Handlers/ClaimsHandler.cs
+@@ -1,42 +1,58 @@
++using System.Diagnostics;
+ using MediatR;
+ using Microsoft.Extensions.Logging;
++using Polly;
+ 
+ namespace MSI.Core.Apis.Handlers;
+ 
+-public class ClaimsHandler : IRequestHandler<ClaimsCommand, ClaimsResult>
++public sealed class ClaimsHandler : IRequestHandler<ClaimsCommand, Result<ClaimsResult>>
+ {
+-    private readonly HttpClient _http;
+     private readonly IClaimsRepository _claims;
+-    private readonly ILogger _log;
++    private readonly IExternalClaimsClient _claimsClient;
++    private readonly ILogger<ClaimsHandler> _log;
++    private static readonly ActivitySource _tracer = new("MSI.Claims");
+ 
+     public ClaimsHandler(
+-        HttpClient http,
+         IClaimsRepository claims,
+-        ILogger log)
++        IExternalClaimsClient claimsClient,
++        ILogger<ClaimsHandler> log)
+     {
+-        _http   = http;
+         _claims = claims;
+-        _log    = log;
++        _claimsClient = claimsClient;
++        _log          = log;
+     }
+ 
+-    public async Task<ClaimsResult> Handle(ClaimsCommand request, CancellationToken ct)
++    public async Task<Result<ClaimsResult>> Handle(ClaimsCommand request, CancellationToken ct)
+     {
+-        _log.LogInformation("Processing claim");
++        using var span = _tracer.StartActivity("ProcessClaim")
++            ?.SetTag("claim.id",  request.ClaimId)
++            ?.SetTag("tenant.id", request.TenantId);
+ 
+-        var resp = await _http.PostAsJsonAsync("http://localhost:9000/claims", request);
+-        var data = await resp.Content.ReadFromJsonAsync<ExternalClaimResponse>();
++        _log.LogInformation("Processing claim {ClaimId} for tenant {TenantId}",
++            request.ClaimId, request.TenantId);
+ 
+-        var claim = new Claim { Id = request.ClaimId, Status = data.Status };
++        var externalResult = await _claimsClient.SubmitAsync(request.ClaimId, ct);
++        if (externalResult.IsFailure)
++        {
++            _log.LogError("External claims service failed for {ClaimId}: {Error}",
++                request.ClaimId, externalResult.Error);
++            return Result.Fail<ClaimsResult>(externalResult.Error);
++        }
+ 
+-        try
+-        {
+-            await _claims.SaveAsync(claim);
+-        }
+-        catch { }
++        var claim = Claim.FromExternalResponse(request.ClaimId, externalResult.Value);
++        await _claims.SaveAsync(claim, ct);
+ 
+-        return new ClaimsResult { Success = true };
++        _log.LogInformation("Claim {ClaimId} processed successfully, status {Status}",
++            request.ClaimId, claim.Status);
++
++        return Result.Ok(new ClaimsResult(request.ClaimId, claim.Status));
+     }
+ }
++
++public sealed record ClaimsResult(string ClaimId, string Status);
+diff --git a/tests/MSI.Core.Tests/ClaimsHandlerTests.cs b/tests/MSI.Core.Tests/ClaimsHandlerTests.cs
+new file mode 100644
+index 0000000..a1b2c3d
+--- /dev/null
++++ b/tests/MSI.Core.Tests/ClaimsHandlerTests.cs
+@@ -0,0 +1,38 @@
++using NUnit.Framework;
++using Moq;
++
++namespace MSI.Core.Tests;
++
++[TestFixture]
++public class ClaimsHandlerTests
++{
++    private Mock<IClaimsRepository>    _claimsRepo   = null!;
++    private Mock<IExternalClaimsClient> _claimsClient = null!;
++    private ClaimsHandler              _handler       = null!;
++
++    [SetUp]
++    public void SetUp()
++    {
++        _claimsRepo   = new Mock<IClaimsRepository>();
++        _claimsClient = new Mock<IExternalClaimsClient>();
++        _handler = new ClaimsHandler(
++            _claimsRepo.Object,
++            _claimsClient.Object,
++            Mock.Of<ILogger<ClaimsHandler>>());
++    }
++
++    [Test]
++    public async Task Handle_WhenExternalServiceSucceeds_SavesAndReturnsOk()
++    {
++        _claimsClient.Setup(c => c.SubmitAsync("CLM-001", It.IsAny<CancellationToken>()))
++            .ReturnsAsync(Result.Ok(new ExternalClaimResponse { Status = "RECEIVED" }));
++
++        var result = await _handler.Handle(
++            new ClaimsCommand("CLM-001", "TENANT-A"),
++            CancellationToken.None);
++
++        Assert.That(result.IsSuccess, Is.True);
++        Assert.That(result.Value.Status, Is.EqualTo("RECEIVED"));
++        _claimsRepo.Verify(r => r.SaveAsync(It.IsAny<Claim>(), It.IsAny<CancellationToken>()), Times.Once);
++    }
++}
