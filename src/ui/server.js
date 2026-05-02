@@ -32,7 +32,7 @@ export function startServer() {
   app.get('/api/status', (req, res) => {
     res.json({
       ok:      true,
-      model:   config.anthropic.model,
+      model:   config.ollama.model,
       profile: config.review.platformProfile,
       outputDir: config.output.dir,
     });
@@ -85,7 +85,7 @@ const UI_HTML = /* html */ `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Code Reviewer</title>
+  <title>CodEval</title>
   <style>
     :root {
       --bg: #0d1117; --surface: #161b22; --border: #30363d;
@@ -160,7 +160,7 @@ const UI_HTML = /* html */ `<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>🔍 Code Reviewer</h1>
+  <h1>🔍 CodEval</h1>
   <span class="subtitle" id="status-line">Loading...</span>
 </header>
 <div class="layout">

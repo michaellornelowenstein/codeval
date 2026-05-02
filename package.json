@@ -1,20 +1,25 @@
 {
-  "name": "code-reviewer",
+  "name": "codeval",
   "version": "0.1.0",
   "description": "AI-powered backend code review tool — .NET, Node.js/TypeScript, Python",
   "type": "module",
-  "main": "src/index.js",
+  "main": "src/cli.js",
   "bin": {
-    "cr": "./bin/cr.js"
+    "codeval": "./bin/codeval.js"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "review": "node src/cli.js review",
-    "audit": "node src/cli.js audit",
-    "serve": "node src/ui/server.js",
-    "test": "node --test tests/**/*.test.js",
+    "start": "tsx src/cli.js",
+    "review": "tsx src/cli.js review",
+    "audit": "tsx src/cli.js audit",
+    "serve": "tsx src/ui/server.js",
+    "test": "tsx --test tests/**/*.test.js",
     "lint": "eslint src/",
-    "build:readme": "node scripts/build-readme.js"
+    "build:readme": "node scripts/build-readme.js",
+    "demo": "node demo/run-demo.js",
+    "demo:fast": "node demo/run-demo.js --fast",
+    "demo:md": "node demo/run-demo.js --md",
+    "demo:bad": "node demo/run-demo.js --filter bad",
+    "demo:diffs": "node demo/run-demo.js --filter diff"
   },
   "dependencies": {
     "chalk": "^5.6.2",
@@ -28,7 +33,8 @@
     "marked": "^12.0.2"
   },
   "devDependencies": {
-    "eslint": "^9.0.0"
+    "eslint": "^9.0.0",
+    "tsx": "^4.21.0"
   },
   "engines": {
     "node": ">=20.0.0"
@@ -36,3 +42,4 @@
   "license": "UNLICENSED",
   "private": true
 }
+ 

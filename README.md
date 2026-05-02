@@ -1,4 +1,4 @@
-# judge
+# codeval
 
 **AI-Powered Backend Code Review Tool**
 Version 0.1.0 MVP &nbsp;|&nbsp; .NET &nbsp;·&nbsp; Node.js/TypeScript &nbsp;·&nbsp; Python
@@ -7,7 +7,7 @@ Version 0.1.0 MVP &nbsp;|&nbsp; .NET &nbsp;·&nbsp; Node.js/TypeScript &nbsp;·&
 
 ## What It Is
 
-`judge` is a local CLI + web UI that runs AI-powered code reviews against backend source files or git diffs. Purpose-built for the MSI platform stack (.NET/C#, Node.js/TypeScript, Python) but works generically for any project in those languages.
+`codeval` is a local CLI + web UI that runs AI-powered code reviews against backend source files or git diffs. Purpose-built for the MSI platform stack (.NET/C#, Node.js/TypeScript, Python) but works generically for any project in those languages.
 
 Each review runs a deterministic static pre-scan (secrets, code smells) before any AI call, then sends a structured prompt to the Anthropic API and merges both result sets into a single severity-ranked findings report.
 

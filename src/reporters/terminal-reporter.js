@@ -27,10 +27,13 @@ export function renderTerminal(result) {
   const hr = '─'.repeat(72);
 
   console.log('\n' + chalk.bold.cyan('╔══ CODE REVIEW ══════════════════════════════════════════════════════╗'));
-  console.log(chalk.bold.cyan(`  File:    `) + filePath);
-  console.log(chalk.bold.cyan(`  Stack:   `) + stackLabel);
-  console.log(chalk.bold.cyan(`  Model:   `) + (process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-4-20250514'));
-  console.log(chalk.bold.cyan(`  Time:    `) + `${(durationMs / 1000).toFixed(1)}s  |  ${timestamp.toLocaleTimeString()}`);
+  console.log(chalk.bold.cyan(`  File:     `) + filePath);
+  console.log(chalk.bold.cyan(`  Stack:    `) + stackLabel);
+  const providerLabel = aiReview._provider ?? process.env.AI_PROVIDER ?? 'anthropic';
+  const modelEnvKey   = `${providerLabel.toUpperCase()}_MODEL`;
+  const modelLabel    = process.env[modelEnvKey] ?? process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-4-20250514';
+  console.log(chalk.bold.cyan(`  Provider: `) + providerLabel + chalk.dim(`  (${modelLabel})`));
+  console.log(chalk.bold.cyan(`  Time:     `) + `${(durationMs / 1000).toFixed(1)}s  |  ${timestamp.toLocaleTimeString()}`);
   console.log(chalk.bold.cyan('╚═════════════════════════════════════════════════════════════════════╝\n'));
 
   // Summary

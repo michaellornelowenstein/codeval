@@ -3,83 +3,121 @@
  * cli.js — Command Line Interface
  *
  * Commands:
- *   cr review <file|dir>           Review a single file or directory
- *   cr review --diff <patch-file>  Review a git diff / patch
- *   cr audit  <dir>                Full stack audit of a service directory
- *   cr serve                       Start the web UI
+ *   codeval review <file>              Review a single file
+ *   codeval review --diff <file>       Review a diff (auto-routes: single-file → review-engine,
+ *                                      multi-file → commit-review-engine with parallel scheduler)
+ *   codeval audit  <dir>              Full stack audit of a service directory
+ *   codeval serve                     Start the web UI
  *
  * Examples:
- *   cr review src/handlers/PolicyHandler.cs
- *   git diff HEAD~1 | cr review --diff -
- *   cr audit src/MSI.Core.Apis/
- *   cr review src/ --out md         Save markdown report
+ *   codeval review src/handlers/PolicyHandler.cs
+ *   git diff HEAD~1 | codeval review --diff -
+ *   git diff main...feature | codeval review --diff - --concurrency 8
+ *   codeval audit src/MSI.Core.Apis/
  */
 
-import { Command } from 'commander';
+import { Command }      from 'commander';
 import { readFileSync } from 'fs';
-import { resolve } from 'path';
+import { resolve }      from 'path';
 
-import { runReview } from './analyzers/review-engine.js';
-import { renderTerminal } from './reporters/terminal-reporter.js';
-import { writeJsonReport, ciSummary } from './reporters/json-reporter.js';
-import { writeMarkdownReport } from './reporters/markdown-reporter.js';
+import { runReview }            from './analyzers/review-engine.js';
+import { runCommitReview }      from './analyzers/commit-review-engine.js';
+import { parseDiff }            from './analyzers/diff-parser.js';
+import { renderTerminal }       from './reporters/terminal-reporter.js';
+import { renderFileResult,
+         renderCommitSummary }  from './reporters/commit-reporter.js';
+import { writeJsonReport,
+         ciSummary }            from './reporters/json-reporter.js';
+import { writeMarkdownReport }  from './reporters/markdown-reporter.js';
 
 const program = new Command();
 
 program
-  .name('cr')
+  .name('codeval')
   .description('AI-powered backend code reviewer — .NET, Node/TS, Python')
   .version('0.1.0');
 
 // ─── review command ───────────────────────────────────────────────────────────
 program
   .command('review [target]')
-  .description('Review a source file, directory, or piped diff')
-  .option('--diff <path>', 'Path to a diff/patch file (use "-" for stdin)')
-  .option('--out <format>', 'Output format(s): terminal, md, json, all', 'terminal')
-  .option('--context <dir>', 'Project root for stack detection')
-  .option('--ci', 'CI mode: exit with code 1 on MAJOR, 2 on BLOCKER')
+  .description('Review a source file or diff')
+  .option('--diff <path>',          'Path to a diff/patch file (use "-" for stdin)')
+  .option('--out <format>',         'Output: terminal, md, json, all', 'terminal')
+  .option('--context <dir>',        'Project root for stack detection')
+  .option('--concurrency <n>',      'Parallel AI calls for multi-file diffs (default: provider default)')
+  .option('--max-ai-files <n>',     'Max files sent to AI in a commit review (default: 20)')
+  .option('--triage-threshold <n>', 'Risk score below which files get static-scan only (default: 40)')
+  .option('--ci',                   'Exit 1 on MAJOR, 2 on BLOCKER')
   .action(async (target, opts) => {
     try {
-      let input = { mode: 'review' };
+      const formats = opts.out === 'all'
+        ? ['terminal', 'md', 'json']
+        : opts.out.split(',').map(s => s.trim());
 
+      // ── Diff path ────────────────────────────────────────────────────────────
       if (opts.diff) {
         const diffText = opts.diff === '-'
           ? readFileSync('/dev/stdin', 'utf8')
           : readFileSync(resolve(opts.diff), 'utf8');
-        input.diff = diffText;
-        input.contextDir = opts.context ? resolve(opts.context) : process.cwd();
-      } else if (target) {
+
+        // Route: count files in diff to decide which engine to use
+        const fileCount = (diffText.match(/^diff --git /gm) ?? []).length;
+
+        if (fileCount <= 1) {
+          // Single-file diff → existing engine (simpler, no overhead)
+          const result = await runReview({
+            diff:       diffText,
+            contextDir: opts.context ? resolve(opts.context) : process.cwd(),
+            mode:       'review',
+          });
+          if (formats.includes('terminal')) renderTerminal(result);
+          if (formats.includes('json')) { const p = writeJsonReport(result); console.log(`📄 ${p}`); }
+          if (formats.includes('md'))   { const p = writeMarkdownReport(result); console.log(`📝 ${p}`); }
+          if (opts.ci) { const s = ciSummary(result); process.exit(s.exitCode); }
+        } else {
+          // Multi-file diff → parallel commit review engine
+          const result = await runCommitReview(diffText, {
+            concurrency:          opts.concurrency ? parseInt(opts.concurrency) : undefined,
+            maxAiFiles:           opts.maxAiFiles  ? parseInt(opts.maxAiFiles)  : 20,
+            staticOnlyThreshold:  opts.triageThreshold ? parseInt(opts.triageThreshold) : 40,
+            // Streaming: print each file result as it arrives
+            onFileResult: formats.includes('terminal') ? renderFileResult : undefined,
+          });
+
+          if (formats.includes('terminal')) renderCommitSummary(result);
+
+          if (formats.includes('json')) {
+            const p = writeJsonReport({ ...result, filePath: '(commit diff)', allFindings: result.allFindings, aiReview: { findings: result.allFindings, ...result }, timestamp: result.timestamp, durationMs: result.durationMs });
+            console.log(`📄 JSON report saved: ${p}`);
+          }
+
+          if (opts.ci) {
+            const blockers = result.counts.blockers;
+            const majors   = result.counts.majors;
+            console.log(`\nCI: ${blockers} blocker(s), ${majors} major(s)`);
+            process.exit(blockers > 0 ? 2 : majors > 0 ? 1 : 0);
+          }
+        }
+        return;
+      }
+
+      // ── Single file path ─────────────────────────────────────────────────────
+      if (target) {
         const resolved = resolve(target);
-        input.filePath   = resolved;
-        input.contextDir = opts.context ? resolve(opts.context) : resolved.replace(/\/[^/]+$/, '');
-      } else {
-        console.error('Error: Provide a file/directory target or --diff <path>');
-        process.exit(1);
+        const result = await runReview({
+          filePath:   resolved,
+          contextDir: opts.context ? resolve(opts.context) : resolved.replace(/\/[^/]+$/, ''),
+          mode:       'review',
+        });
+        if (formats.includes('terminal')) renderTerminal(result);
+        if (formats.includes('json')) { const p = writeJsonReport(result); console.log(`📄 ${p}`); }
+        if (formats.includes('md'))   { const p = writeMarkdownReport(result); console.log(`📝 ${p}`); }
+        if (opts.ci) { const s = ciSummary(result); process.exit(s.exitCode); }
+        return;
       }
 
-      console.log('⏳ Running review...');
-      const result = await runReview(input);
-
-      const formats = opts.out === 'all' ? ['terminal', 'md', 'json'] : opts.out.split(',').map(s => s.trim());
-
-      if (formats.includes('terminal')) renderTerminal(result);
-
-      if (formats.includes('json')) {
-        const p = writeJsonReport(result);
-        console.log(`📄 JSON report saved: ${p}`);
-      }
-
-      if (formats.includes('md')) {
-        const p = writeMarkdownReport(result);
-        console.log(`📝 Markdown report saved: ${p}`);
-      }
-
-      if (opts.ci) {
-        const summary = ciSummary(result);
-        console.log(`\nCI Summary: ${summary.blockers} blocker(s), ${summary.majors} major(s)`);
-        process.exit(summary.exitCode);
-      }
+      console.error('Error: Provide a file target or --diff <path>');
+      process.exit(1);
 
     } catch (err) {
       console.error(`\n❌ ${err.message}`);
